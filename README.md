@@ -254,6 +254,7 @@ The rest of the app only checks "is there a valid session", so it doesn't need t
 ```bash
 npm run dev         # local dev server (PGlite if DATABASE_URL is empty)
 npm test            # unit + API contract tests (Vitest, in-memory database)
+TEST_DATABASE_URL=postgres://… npm test   # the same against a real, throwaway Postgres (production driver)
 npm run test:e2e    # browser tests at 390px (Playwright; first run: npx playwright install chromium)
 npm run lint
 npm run typecheck

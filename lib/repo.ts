@@ -187,7 +187,9 @@ export async function createTemplateWithItems(name: string, items: SeedItem[], a
      ), seeded AS (
        INSERT INTO items (id, list_id, name, quantity, category, notes, status, added_by, created_at, updated_at)
        SELECT gen_random_uuid(), n.id, x.name, x.quantity, x.category, NULL, 'open', $5, $3, $3
-       FROM new_list n CROSS JOIN jsonb_to_recordset($4::jsonb) AS x(name text, quantity text, category text)
+       -- $4 is typed text on purpose: postgres.js would JSON-encode a jsonb parameter
+       -- again, turning the array into a JSON string.
+       FROM new_list n CROSS JOIN jsonb_to_recordset($4::text::jsonb) AS x(name text, quantity text, category text)
      )
      SELECT * FROM new_list`,
     [randomUUID(), name, now, JSON.stringify(items), addedBy],

@@ -9,4 +9,7 @@ process.env.API_TOKEN = "test-api-token-0123456789abcdefghijklmnop";
 process.env.PIN_HASH = `scrypt:16384:8:1:${salt.toString("base64url")}:${hash.toString("base64url")}`;
 process.env.SESSION_SECRET = "test-session-secret-0123456789abcdefghijkl";
 process.env.ACCESS_LINK_SECRET = "test-link-secret-0123456789abcdefghijklmnop";
-delete process.env.DATABASE_URL;
+// In-memory PGlite by default. Set TEST_DATABASE_URL to run against a real (throwaway)
+// Postgres through the production driver: some driver behaviour differs from PGlite.
+if (process.env.TEST_DATABASE_URL) process.env.DATABASE_URL = process.env.TEST_DATABASE_URL;
+else delete process.env.DATABASE_URL;
