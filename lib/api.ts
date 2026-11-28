@@ -46,9 +46,13 @@ export function hasApiReadSession(req: Request): boolean {
   return canReadApi(verifySessionValue(cookieValue(req, SESSION_COOKIE)));
 }
 
-/** Parses the request body as JSON, mapping malformed input to a 400. */
-export async function readJson(req: Request): Promise<unknown> {
+/**
+ * Parses the request body as JSON, mapping malformed input to a 400.
+ * With `allowEmpty`, an empty body reads as `{}` (for endpoints whose fields are all optional).
+ */
+export async function readJson(req: Request, { allowEmpty = false } = {}): Promise<unknown> {
   const raw = await req.text();
+  if (allowEmpty && raw.trim() === "") return {};
   try {
     return JSON.parse(raw);
   } catch {

@@ -33,6 +33,11 @@ Built with Next.js (App Router) and Postgres. It's designed for Vercel with a fr
 - Open items are grouped by category. Categories are free strings, not a fixed set.
 - Mark items as bought from the UI or the API. Bought items move to a **recently bought** section (last 7 days), where they can be restored to the same list with the same item id.
 - Item and list status in the API is always `"open"` or `"bought"`, whatever the list is used for.
+- **Saved lists** (templates) for lists you make again and again, such as beach gear, a trip in Israel or a trip abroad. Open them from the list menu (⋯ → **רשימות שמורות**). **Load a copy** creates a new, ordinary list with all the saved list's items, under a name you choose (e.g. "ציוד לים – אוגוסט"). You can then edit the copy and tick items off; the saved list stays unchanged.
+  - A saved list is edited like any list (add, edit, delete items and categories), but it has no tick boxes and doesn't appear in the list switcher.
+  - Create one from scratch on the saved-lists screen, or save an existing list with ⋯ → **שמירה כרשימה שמורה**. Saving copies the items shown in the list, including recently bought ones, all as open items.
+  - While there are no saved lists, one tap adds three examples (ציוד לים, טיול בארץ, טיול לחו״ל) that you can edit freely.
+  - Deleting a saved list doesn't delete lists that were loaded from it.
 
 ## Quick start (local)
 
@@ -144,13 +149,14 @@ https://your-app.vercel.app/agent-login
 - In that browser, the API's **read** endpoints also work without a bearer header, so the agent can open them and read the JSON (the same works in a browser signed in with the PIN):
   - `GET /api/lists`
   - `GET /api/lists/{listId}/items`
+  - `GET /api/templates`
 - Every **write** endpoint (and `POST /api/access-link`) still requires `Authorization: Bearer <API_TOKEN>`; the cookie alone gets `401`. Sessions opened from an access link get `401` from the whole API.
 - Failed attempts are rate-limited exactly like the PIN: 5 per client per 15 minutes, plus 30 in total per hour.
 - **Revoking**: the session is bound to the token it was created with. Set `API_TOKEN` to a new value (`npm run gen-secret`) and redeploy; every agent session signs out immediately (and the old token stops working against the API). Give the agent the new token.
 
 ## API contract
 
-All requests and responses are JSON (except `204`, which has an empty body). Every request needs `Authorization: Bearer <API_TOKEN>` (the two GET endpoints also accept a browser signed in with the PIN or on [`/agent-login`](#agent-sign-in)). Responses are never cached (`Cache-Control: no-store`).
+All requests and responses are JSON (except `204`, which has an empty body). Every request needs `Authorization: Bearer <API_TOKEN>` (the GET endpoints also accept a browser signed in with the PIN or on [`/agent-login`](#agent-sign-in)). Responses are never cached (`Cache-Control: no-store`).
 
 ### Objects
 
@@ -159,6 +165,8 @@ All requests and responses are JSON (except `204`, which has an empty body). Eve
 ```json
 {"id": "…", "name": "ציוד לטיול", "created_at": "2026-10-09T06:00:00.000Z", "updated_at": "2026-10-09T06:00:00.000Z"}
 ```
+
+**Saved list** in `GET /api/templates`: the 4 list fields plus `item_count` (its number of items).
 
 **Item** (always exactly these 10 fields):
 
@@ -176,18 +184,22 @@ All requests and responses are JSON (except `204`, which has an empty body). Eve
 
 | Method & path | Body | Success |
 | --- | --- | --- |
-| `GET /api/lists` | – | `200 {"lists": [<list>, …]}` |
+| `GET /api/lists` | – | `200 {"lists": [<list>, …]}`: regular lists only, not saved lists |
 | `POST /api/lists` | `name` (required) | `201 <list>` |
 | `DELETE /api/lists/:listId` | – | `204` (also deletes the list's items) |
 | `GET /api/lists/:listId/items` | – | `200 {"items": [<item>, …]}`: **open** items only, flat, sorted by category then name |
 | `POST /api/lists/:listId/items` | `name` (required), `quantity` (default `"1"`), `category` (default `"כללי"`), `notes` (string or null, default `null`), `added_by` (default `"instinct"`) | `201 <item>` |
 | `PATCH /api/items/:id` | any non-empty subset of `name`, `quantity`, `category`, `notes`, `status` | `200 <item>` |
 | `DELETE /api/items/:id` | – | `204` |
+| `GET /api/templates` | – | `200 {"templates": [<saved list>, …]}` |
+| `POST /api/templates` | `name` (required) | `201 <list>`: a new, empty saved list |
+| `POST /api/templates/:templateId/copy` | `name` (optional, default: the saved list's name); an empty body is fine | `201 <list>`: a new regular list with copies of the saved list's items (new ids, all open). `404` if the id isn't a saved list |
 | `POST /api/access-link` | – | `201 {"url": "…", "expires_at": "…"}` (see [Access links](#access-links)) |
 
 Behaviour details:
 
 - Posting the same name twice creates two items. There is no dedupe.
+- A saved list is a list with its own id: read and change its items with `GET/POST /api/lists/:templateId/items` and `PATCH/DELETE /api/items/:id`, and delete it with `DELETE /api/lists/:templateId`.
 - Mark an item bought with `PATCH /api/items/:id {"status": "bought"}`. Restore it (same id, same list) with `{"status": "open"}`.
 - Clear notes with `PATCH /api/items/:id {"notes": null}`.
 - Sorting uses byte order of category, then name, so it is deterministic.
@@ -224,7 +236,7 @@ curl -s -X PATCH -H "$AUTH" -H "Content-Type: application/json" \
 - **PIN**: stored only as a scrypt hash. Failed attempts are rate-limited: 5 per client per 15 minutes, plus 30 in total per hour across all clients (the PIN space is only 10,000). Failures are tracked in the database, so the limit holds across serverless instances. Client IPs are stored only as salted hashes.
 - **Agent sign-in**: the API token entered on `/agent-login` is rate-limited the same way as the PIN.
 - **Sessions**: an HMAC-signed, `HttpOnly`, `SameSite=Lax` cookie (`Secure` in production) that lasts 30 days. A session records how it was created. Changing `PIN_HASH` signs out PIN sessions, changing `ACCESS_LINK_SECRET` signs out link sessions, changing `API_TOKEN` signs out agent sessions, and changing `SESSION_SECRET` signs out everyone.
-- **API token**: compared in constant time and never sent to the browser. The API accepts it as a bearer header. The only other way in is a PIN or agent session cookie (agent = signed in with the token on `/agent-login`), and only for the two GET endpoints. Link sessions and access links are rejected by the API.
+- **API token**: compared in constant time and never sent to the browser. The API accepts it as a bearer header. The only other way in is a PIN or agent session cookie (agent = signed in with the token on `/agent-login`), and only for the GET endpoints. Link sessions and access links are rejected by the API.
 - Responses carry `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff` and `X-Frame-Options: DENY`.
 
 ## Adding passkeys later
@@ -256,10 +268,12 @@ app/
   auth/link/route.ts      access-link → session exchange
   login/                  PIN screen and login/logout actions
   agent-login/            API-token sign-in for an AI agent
-  lists/[listId]/         main list screen (server component + client UI)
+  lists/[listId]/         main list screen (server component + client UI); also edits saved lists
+  templates/              saved-lists screen (load a copy, create, add examples)
   actions.ts              Server Actions used by the UI
 lib/
   repo.ts                 data access shared by the API and UI
+  exampleTemplates.ts     the example saved lists
   validation.ts           input validation and limits
   api.ts                  API auth, JSON parsing, error mapping
   db.ts, schema.ts        Postgres / PGlite connection and schema

@@ -11,6 +11,18 @@ export interface List {
   updated_at: string;
 }
 
+/** A saved list ("template") as listed in the UI and GET /api/templates. */
+export interface TemplateSummary extends List {
+  item_count: number;
+}
+
+/** An item to seed a new saved list with (see createTemplateWithItems). */
+export interface SeedItem {
+  name: string;
+  quantity: string;
+  category: string;
+}
+
 export interface Item {
   id: string;
   list_id: string;
@@ -59,8 +71,9 @@ const BUMP = `GREATEST($1::timestamptz, updated_at + interval '1 millisecond')`;
 
 /* ---------- lists ---------- */
 
+/** Regular lists only; saved lists (templates) are listed by listTemplates. */
 export async function listLists(): Promise<List[]> {
-  const rows = await query(`SELECT * FROM lists ORDER BY created_at, id`);
+  const rows = await query(`SELECT * FROM lists WHERE NOT is_template ORDER BY created_at, id`);
   return rows.map(toList);
 }
 
@@ -70,11 +83,18 @@ export async function getList(id: string): Promise<List | null> {
   return rows[0] ? toList(rows[0]) : null;
 }
 
-export async function createList(name: string): Promise<List> {
+/** A list or saved list by id, with which of the two it is. */
+export async function getListEntry(id: string): Promise<{ list: List; isTemplate: boolean } | null> {
+  if (!isId(id)) return null;
+  const rows = await query(`SELECT * FROM lists WHERE id = $1`, [id]);
+  return rows[0] ? { list: toList(rows[0]), isTemplate: rows[0].is_template === true } : null;
+}
+
+export async function createList(name: string, { template = false } = {}): Promise<List> {
   const now = new Date().toISOString();
   const rows = await query(
-    `INSERT INTO lists (id, name, created_at, updated_at) VALUES ($1, $2, $3, $3) RETURNING *`,
-    [randomUUID(), name, now],
+    `INSERT INTO lists (id, name, is_template, created_at, updated_at) VALUES ($1, $2, $3, $4, $4) RETURNING *`,
+    [randomUUID(), name, template, now],
   );
   return toList(rows[0]);
 }
@@ -93,6 +113,86 @@ export async function deleteList(id: string): Promise<boolean> {
   if (!isId(id)) return false;
   const rows = await query(`DELETE FROM lists WHERE id = $1 RETURNING id`, [id]);
   return rows.length > 0;
+}
+
+/* ---------- saved lists (templates) ---------- */
+
+/** Saved lists with the number of items each one holds, oldest first. */
+export async function listTemplates(): Promise<TemplateSummary[]> {
+  const rows = await query(
+    `SELECT l.*, (SELECT count(*) FROM items i WHERE i.list_id = l.id AND i.status = 'open')::int AS item_count
+     FROM lists l WHERE l.is_template ORDER BY l.created_at, l.id`,
+  );
+  return rows.map((r) => ({ ...toList(r), item_count: Number(r.item_count) }));
+}
+
+/**
+ * Creates a new list named `name` from the items of `sourceId`, in one statement, so a
+ * half-copied list can never be left behind. Returns null when the source does not exist
+ * or is not of the expected kind. Copied items are new items (new ids), all open.
+ */
+async function copyList(
+  sourceId: string,
+  name: string,
+  { fromTemplate, includeRecentlyBought }: { fromTemplate: boolean; includeRecentlyBought: boolean },
+): Promise<List | null> {
+  if (!isId(sourceId)) return null;
+  const rows = await query(
+    `WITH src AS (
+       SELECT id FROM lists WHERE id = $2 AND is_template = $4
+     ), new_list AS (
+       INSERT INTO lists (id, name, is_template, created_at, updated_at)
+       SELECT $1, $3, NOT $4, $5, $5 FROM src
+       RETURNING *
+     ), copied AS (
+       INSERT INTO items (id, list_id, name, quantity, category, notes, status, added_by, created_at, updated_at)
+       SELECT gen_random_uuid(), n.id, i.name, i.quantity, i.category, i.notes, 'open', i.added_by, $5, $5
+       FROM items i CROSS JOIN new_list n
+       WHERE i.list_id = $2
+         AND (i.status = 'open'
+              OR ($6::boolean AND i.status = 'bought' AND i.bought_at > now() - interval '7 days'))
+     )
+     SELECT * FROM new_list`,
+    [randomUUID(), sourceId, name, fromTemplate, new Date().toISOString(), includeRecentlyBought],
+  );
+  return rows[0] ? toList(rows[0]) : null;
+}
+
+/** Loads a copy of a saved list as a new regular list. The saved list is not changed. */
+export function copyTemplate(templateId: string, name: string): Promise<List | null> {
+  return copyList(templateId, name, { fromTemplate: true, includeRecentlyBought: false });
+}
+
+/**
+ * Saves a regular list as a new saved list: the items shown on its screen, i.e. open
+ * items and recently bought ones (so a packing list that was already ticked off still
+ * saves everything), all as open items.
+ */
+export function saveListAsTemplate(listId: string, name: string): Promise<List | null> {
+  return copyList(listId, name, { fromTemplate: false, includeRecentlyBought: true });
+}
+
+/**
+ * Creates a saved list with the given items, unless a saved list with this name already
+ * exists (then returns null), so seeding examples twice does not duplicate them.
+ */
+export async function createTemplateWithItems(name: string, items: SeedItem[], addedBy: string): Promise<List | null> {
+  const now = new Date().toISOString();
+  const rows = await query(
+    `WITH new_list AS (
+       INSERT INTO lists (id, name, is_template, created_at, updated_at)
+       SELECT $1, $2, true, $3, $3
+       WHERE NOT EXISTS (SELECT 1 FROM lists WHERE is_template AND name = $2)
+       RETURNING *
+     ), seeded AS (
+       INSERT INTO items (id, list_id, name, quantity, category, notes, status, added_by, created_at, updated_at)
+       SELECT gen_random_uuid(), n.id, x.name, x.quantity, x.category, NULL, 'open', $5, $3, $3
+       FROM new_list n CROSS JOIN jsonb_to_recordset($4::jsonb) AS x(name text, quantity text, category text)
+     )
+     SELECT * FROM new_list`,
+    [randomUUID(), name, now, JSON.stringify(items), addedBy],
+  );
+  return rows[0] ? toList(rows[0]) : null;
 }
 
 /* ---------- items ---------- */

@@ -17,15 +17,27 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 export default async function ListPage({ params }: Props) {
   await requireSession();
   const { listId } = await params;
-  const list = await repo.getList(listId);
-  if (!list) notFound();
+  const entry = await repo.getListEntry(listId);
+  if (!entry) notFound();
+  const { list, isTemplate } = entry;
 
   const [lists, items, recent, categories] = await Promise.all([
     repo.listLists(),
     repo.listOpenItems(list.id),
-    repo.listRecentlyBought(list.id),
+    // A saved list has nothing to tick off, so nothing is "recently bought".
+    isTemplate ? [] : repo.listRecentlyBought(list.id),
     repo.listCategories(list.id),
   ]);
 
-  return <ListView key={list.id} list={list} lists={lists} items={items} recent={recent} categories={categories} />;
+  return (
+    <ListView
+      key={list.id}
+      list={list}
+      isTemplate={isTemplate}
+      lists={lists}
+      items={items}
+      recent={recent}
+      categories={categories}
+    />
+  );
 }

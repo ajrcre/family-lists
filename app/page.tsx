@@ -1,4 +1,5 @@
 import { cookies } from "next/headers";
+import Link from "next/link";
 import { redirect } from "next/navigation";
 import { requireSession } from "@/lib/auth/web";
 import { listLists } from "@/lib/repo";
@@ -20,6 +21,9 @@ export default async function Home() {
       <h1>אין עדיין רשימות</h1>
       <p className="muted">צרו רשימה ראשונה, למשל קניות, ציוד לטיול או מטלות.</p>
       <NewListForm autoFocus />
+      <Link href="/templates" className="btn link">
+        או טעינת עותק מרשימה שמורה (ים, טיול…) ←
+      </Link>
       <LogoutButton />
     </main>
   );

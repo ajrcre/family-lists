@@ -23,6 +23,10 @@ CREATE TABLE IF NOT EXISTS items (
 
 CREATE INDEX IF NOT EXISTS items_list_status_idx ON items (list_id, status);
 
+-- Saved lists ("templates", e.g. beach gear): edited like any list, never shown among
+-- the regular lists, and copied into a new regular list when loaded.
+ALTER TABLE lists ADD COLUMN IF NOT EXISTS is_template boolean NOT NULL DEFAULT false;
+
 -- Failed sign-in attempts, used for rate limiting. The key column is a salted hash, never a raw IP.
 CREATE TABLE IF NOT EXISTS auth_attempts (
   kind  text NOT NULL,

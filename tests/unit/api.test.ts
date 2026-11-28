@@ -3,6 +3,8 @@ import * as listsRoute from "@/app/api/lists/route";
 import * as listRoute from "@/app/api/lists/[listId]/route";
 import * as itemsRoute from "@/app/api/lists/[listId]/items/route";
 import * as itemRoute from "@/app/api/items/[id]/route";
+import * as templatesRoute from "@/app/api/templates/route";
+import * as copyRoute from "@/app/api/templates/[templateId]/copy/route";
 
 const TOKEN = process.env.API_TOKEN!;
 const LIST_KEYS = ["created_at", "id", "name", "updated_at"];
@@ -61,6 +63,9 @@ describe("authentication", () => {
     expect((await call(itemsRoute.POST, req("POST", {}, bad), { listId: MISSING })).status).toBe(401);
     expect((await call(itemRoute.PATCH, req("PATCH", {}, bad), { id: MISSING })).status).toBe(401);
     expect((await call(itemRoute.DELETE, req("DELETE", undefined, bad), { id: MISSING })).status).toBe(401);
+    expect((await call(templatesRoute.GET, req("GET", undefined, bad))).status).toBe(401);
+    expect((await call(templatesRoute.POST, req("POST", {}, bad))).status).toBe(401);
+    expect((await call(copyRoute.POST, req("POST", {}, bad), { templateId: MISSING })).status).toBe(401);
   });
 });
 
@@ -283,5 +288,75 @@ describe("DELETE /api/items/:id", () => {
     expect(del.status).toBe(204);
     expect(del.text).toBe("");
     expect((await call(itemRoute.DELETE, req("DELETE"), { id: item.id })).json).toEqual({ error: "not_found" });
+  });
+});
+
+describe("saved lists (templates)", () => {
+  const createTemplate = async (name: string) => (await call(templatesRoute.POST, req("POST", { name }))).json;
+  const copy = (templateId: string, body?: unknown, raw?: string) =>
+    call(copyRoute.POST, req("POST", body, { raw }), { templateId });
+
+  it("creates a saved list (4 fields) that is listed under /api/templates, not /api/lists", async () => {
+    const { status, json } = await call(templatesRoute.POST, req("POST", { name: " ציוד לים " }));
+    expect(status).toBe(201);
+    expect(Object.keys(json).sort()).toEqual(LIST_KEYS);
+    expect(json.name).toBe("ציוד לים");
+
+    const lists = (await call(listsRoute.GET, req("GET"))).json.lists;
+    expect(lists.map((l: { id: string }) => l.id)).not.toContain(json.id);
+
+    const { json: body } = await call(templatesRoute.GET, req("GET"));
+    const listed = body.templates.find((t: { id: string }) => t.id === json.id);
+    expect(Object.keys(listed).sort()).toEqual([...LIST_KEYS, "item_count"].sort());
+    expect(listed.item_count).toBe(0);
+  });
+
+  it("validates the name", async () => {
+    expect((await call(templatesRoute.POST, req("POST", {}))).status).toBe(400);
+    expect((await call(templatesRoute.POST, req("POST", { name: "  " }))).status).toBe(400);
+  });
+
+  it("items are managed with the list item endpoints; copy makes a new list with the items", async () => {
+    const t = await createTemplate("טיול בארץ");
+    expect((await createItem(t.id, { name: "אוהל", category: "לינה" })).status).toBe(201);
+    expect((await createItem(t.id, { name: "פנס", quantity: "לכל אחד" })).status).toBe(201);
+    const listed = (await call(templatesRoute.GET, req("GET"))).json.templates;
+    expect(listed.find((x: { id: string }) => x.id === t.id).item_count).toBe(2);
+
+    // Empty body: the copy takes the saved list's name.
+    const { status, json: list } = await copy(t.id, undefined, "");
+    expect(status).toBe(201);
+    expect(Object.keys(list).sort()).toEqual(LIST_KEYS);
+    expect(list.name).toBe("טיול בארץ");
+    expect(list.id).not.toBe(t.id);
+    const lists = (await call(listsRoute.GET, req("GET"))).json.lists;
+    expect(lists.map((l: { id: string }) => l.id)).toContain(list.id);
+
+    const items = (await openItems(list.id)).items;
+    expect(items.map((i: { name: string }) => i.name)).toEqual(["פנס", "אוהל"]);
+    expect(items[1]).toMatchObject({ category: "לינה", list_id: list.id, status: "open" });
+
+    const named = await copy(t.id, { name: "טיול לגליל" });
+    expect(named.json.name).toBe("טיול לגליל");
+    // The saved list keeps its items.
+    expect((await openItems(t.id)).items).toHaveLength(2);
+  });
+
+  it("copy returns 404 for a regular list or unknown id, and 400 for a bad name or body", async () => {
+    const regular = await createList("רגילה");
+    expect((await copy(regular.id, {})).status).toBe(404);
+    expect((await copy(MISSING, {})).status).toBe(404);
+    expect((await copy("not-a-uuid", {})).status).toBe(404);
+    const t = await createTemplate("ים");
+    expect((await copy(t.id, { name: "" })).status).toBe(400);
+    expect((await copy(t.id, undefined, "{")).status).toBe(400);
+    expect((await copy(t.id, [])).status).toBe(400);
+  });
+
+  it("DELETE /api/lists/:id deletes a saved list", async () => {
+    const t = await createTemplate("למחיקה");
+    expect((await call(listRoute.DELETE, req("DELETE"), { listId: t.id })).status).toBe(204);
+    const listed = (await call(templatesRoute.GET, req("GET"))).json.templates;
+    expect(listed.map((x: { id: string }) => x.id)).not.toContain(t.id);
   });
 });

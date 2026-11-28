@@ -5,6 +5,7 @@ import { refresh } from "next/cache";
 import { redirect } from "next/navigation";
 import { requireSession } from "@/lib/auth/web";
 import * as repo from "@/lib/repo";
+import { EXAMPLE_TEMPLATES } from "@/lib/exampleTemplates";
 import {
   DEFAULT_CATEGORY,
   DEFAULT_QUANTITY,
@@ -63,15 +64,57 @@ export async function renameListAction(listId: string, form: FormData): Promise<
   return run(() => repo.renameList(listId, parseListName(field(form, "name") ?? "")));
 }
 
+/** Deletes a list or a saved list; returns to the lists or to the saved lists. */
 export async function deleteListAction(listId: string): Promise<ActionResult> {
   await requireSession();
+  let back = "/";
   try {
+    const entry = await repo.getListEntry(listId);
+    if (entry?.isTemplate) back = "/templates";
     await repo.deleteList(listId);
   } catch (err) {
     console.error("Action error:", err);
     return { error: ERRORS.failed };
   }
-  redirect("/");
+  redirect(back);
+}
+
+/* ---------- saved lists (templates) ---------- */
+
+/** Runs fn and, when it returns a list, opens it. */
+async function createAndOpen(fn: () => Promise<repo.List | null>): Promise<ActionResult> {
+  await requireSession();
+  let list: repo.List | null;
+  try {
+    list = await fn();
+  } catch (err) {
+    if (err instanceof ValidationError) return { error: ERRORS.invalid };
+    console.error("Action error:", err);
+    return { error: ERRORS.failed };
+  }
+  if (!list) return { error: ERRORS.notFound };
+  redirect(`/lists/${list.id}`);
+}
+
+export async function createTemplateAction(form: FormData): Promise<ActionResult> {
+  return createAndOpen(() => repo.createList(parseListName(field(form, "name") ?? ""), { template: true }));
+}
+
+/** Loads a copy of a saved list as a new list and opens it. */
+export async function copyTemplateAction(templateId: string, form: FormData): Promise<ActionResult> {
+  return createAndOpen(() => repo.copyTemplate(templateId, parseListName(field(form, "name") ?? "")));
+}
+
+/** Saves a list's items as a new saved list and opens it. */
+export async function saveListAsTemplateAction(listId: string, form: FormData): Promise<ActionResult> {
+  return createAndOpen(() => repo.saveListAsTemplate(listId, parseListName(field(form, "name") ?? "")));
+}
+
+/** Adds the example saved lists (beach, trip in Israel, trip abroad), skipping existing names. */
+export async function addExampleTemplatesAction(): Promise<ActionResult> {
+  return run(async () => {
+    for (const t of EXAMPLE_TEMPLATES) await repo.createTemplateWithItems(t.name, t.items, WEB_ADDED_BY);
+  });
 }
 
 /* ---------- items ---------- */

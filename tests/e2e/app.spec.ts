@@ -154,6 +154,7 @@ test("full list and item flow at 390px", async ({ page, request }) => {
   await page.getByRole("button", { name: 'עריכת "גבינה"' }).click();
   await page.getByRole("button", { name: "מחיקה" }).click();
   await expect(page.getByRole("button", { name: 'עריכת "גבינה"' })).toHaveCount(0);
+  await expect(page.locator(".item.editing")).toHaveCount(0); // the row is gone, not just in edit mode
 
   // Delete an item.
   await page.getByRole("button", { name: 'עריכת "ביצים"' }).click();
@@ -291,4 +292,84 @@ test("a PIN session can also read the API's GET endpoints in the browser", async
   // Already signed in: /agent-login goes straight to the lists.
   await page.goto("/agent-login");
   await expect(page).not.toHaveURL(/agent-login/);
+});
+
+test("saved lists: add examples, load an editable copy, edit a saved list, save a list as one", async ({
+  page,
+  request,
+}) => {
+  await login(page);
+  await page.getByRole("button", { name: "אפשרויות רשימה" }).click();
+  await page.getByRole("link", { name: "רשימות שמורות" }).click();
+  await page.waitForURL(/\/templates$/);
+  await expect(page.getByRole("heading", { name: "רשימות שמורות" })).toBeVisible();
+
+  // Examples.
+  await page.getByRole("button", { name: "הוספת רשימות לדוגמה" }).click();
+  for (const name of ["ציוד לים", "טיול בארץ", "טיול לחו״ל"]) {
+    await expect(page.getByRole("link", { name: `עריכת הרשימה השמורה "${name}"` })).toBeVisible();
+  }
+  const templates = (await (await request.get("/api/templates", { headers: API_HEADERS })).json()).templates;
+  const beach = templates.find((t: { name: string }) => t.name === "ציוד לים");
+  const beachItems = await openItemNames(request, beach.id);
+  expect(beachItems).toContain("קרם הגנה");
+  await noHorizontalScroll(page);
+
+  // Load a copy with a new name; it opens as a regular list.
+  await page.getByRole("button", { name: 'טעינת עותק של "ציוד לים"' }).click();
+  await page.getByLabel("שם הרשימה החדשה שתיטען").fill("ים – אוגוסט");
+  await page.getByRole("button", { name: "טעינה" }).click();
+  await page.waitForURL((u) => u.pathname.startsWith("/lists/") && !u.pathname.endsWith(beach.id));
+  const copy = listIdFromUrl(page);
+  await expect(page.getByLabel("בחירת רשימה").locator("option:checked")).toHaveText("ים – אוגוסט");
+  expect((await openItemNames(request, copy)).sort()).toEqual([...beachItems].sort());
+
+  // Editing the copy leaves the saved list alone.
+  await page.getByRole("button", { name: 'סימון "קרם הגנה" כנקנה' }).click();
+  await expect(page.getByRole("button", { name: 'עריכת "קרם הגנה"' })).toHaveCount(0);
+  await page.getByLabel("שם הפריט").fill("גלשן");
+  await page.getByRole("button", { name: "הוספה" }).click();
+  await expect(page.getByRole("button", { name: 'עריכת "גלשן"' })).toBeVisible();
+  expect((await openItemNames(request, beach.id)).sort()).toEqual([...beachItems].sort());
+
+  // Edit the saved list itself: no tick boxes, items can be added.
+  await page.goto("/templates");
+  await page.getByRole("link", { name: 'עריכת הרשימה השמורה "ציוד לים"' }).click();
+  await page.waitForURL(new RegExp(beach.id));
+  await expect(page.getByText("רשימה שמורה", { exact: true })).toBeVisible();
+  await expect(page.getByLabel("בחירת רשימה")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /^סימון / })).toHaveCount(0);
+  await page.getByLabel("שם הפריט").fill("משקפת");
+  await page.getByRole("button", { name: "הוספה" }).click();
+  await expect(page.getByRole("button", { name: 'עריכת "משקפת"' })).toBeVisible();
+  await noHorizontalScroll(page);
+
+  // Load a copy from the saved list's own screen (default name).
+  await page.locator(".template-note").getByRole("button", { name: "טעינת עותק" }).click();
+  await expect(page.getByLabel("שם הרשימה החדשה שתיטען")).toHaveValue("ציוד לים");
+  await page.getByRole("button", { name: "טעינה" }).click();
+  await page.waitForURL((u) => !u.pathname.endsWith(beach.id));
+  await expect(page.getByLabel("בחירת רשימה").locator("option:checked")).toHaveText("ציוד לים");
+  await expect(page.getByRole("button", { name: 'עריכת "משקפת"' })).toBeVisible();
+
+  // Save a regular list (with a ticked-off item) as a new saved list.
+  await page.goto(`/lists/${copy}`);
+  await page.getByRole("button", { name: "אפשרויות רשימה" }).click();
+  await page.getByRole("button", { name: "שמירה כרשימה שמורה" }).click();
+  await page.getByLabel("שם הרשימה השמורה").fill("ים עם גלשן");
+  await page.getByRole("button", { name: "שמירה", exact: true }).click();
+  await page.waitForURL((u) => !u.pathname.endsWith(copy));
+  const saved = listIdFromUrl(page);
+  await expect(page.getByRole("heading", { name: "ים עם גלשן" })).toBeVisible();
+  const savedItems = await openItemNames(request, saved);
+  expect(savedItems).toContain("גלשן");
+  expect(savedItems).toContain("קרם הגנה"); // bought in the list, open in the saved copy
+
+  // Delete the saved list → back to saved lists; the copies stay.
+  await page.getByRole("button", { name: "אפשרויות רשימה" }).click();
+  await page.getByRole("button", { name: "מחיקת הרשימה השמורה" }).click();
+  await page.getByRole("button", { name: "כן, למחוק" }).click();
+  await page.waitForURL(/\/templates$/);
+  await expect(page.getByRole("link", { name: 'עריכת הרשימה השמורה "ים עם גלשן"' })).toHaveCount(0);
+  expect((await request.get(`/api/lists/${copy}/items`, { headers: API_HEADERS })).status()).toBe(200);
 });

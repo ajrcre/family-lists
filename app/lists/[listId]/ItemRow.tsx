@@ -6,7 +6,16 @@ import { deleteItemAction, setItemStatusAction, updateItemAction } from "@/app/a
 import { useAction } from "./useAction";
 import { CategoryField } from "./CategoryField";
 
-export function ItemRow({ item, categories }: { item: Item; categories: string[] }) {
+export function ItemRow({
+  item,
+  categories,
+  canCheck = true,
+}: {
+  item: Item;
+  categories: string[];
+  /** False in a saved list, which only holds items to copy and is never ticked off. */
+  canCheck?: boolean;
+}) {
   const [editing, setEditing] = useState(false);
   const action = useAction();
 
@@ -53,13 +62,15 @@ export function ItemRow({ item, categories }: { item: Item; categories: string[]
   }
 
   return (
-    <li className={`item${action.pending ? " pending" : ""}`}>
-      <button
-        className="check"
-        aria-label={`סימון "${item.name}" כנקנה`}
-        disabled={action.pending}
-        onClick={() => action.run(() => setItemStatusAction(item.id, "bought"))}
-      />
+    <li className={`item${action.pending ? " pending" : ""}${canCheck ? "" : " no-check"}`}>
+      {canCheck && (
+        <button
+          className="check"
+          aria-label={`סימון "${item.name}" כנקנה`}
+          disabled={action.pending}
+          onClick={() => action.run(() => setItemStatusAction(item.id, "bought"))}
+        />
+      )}
       <button className="item-body" onClick={() => setEditing(true)} aria-label={`עריכת "${item.name}"`}>
         <span className="item-line">
           <span className="item-name">{item.name}</span>
